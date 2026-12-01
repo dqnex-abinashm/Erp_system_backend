@@ -11,6 +11,10 @@ const mysqlPool = mysql.createPool({
     ssl: process.env.DB_SSL === 'false' ? undefined : { rejectUnauthorized: false },
     waitForConnections: true,
     connectionLimit: 20,
+    maxIdle: 10,
+    idleTimeout: 60000,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 10000,
     queueLimit: 0,
     typeCast(field, next) {
         if (field.type === 'TINY' && field.length === 1) {
@@ -192,12 +196,38 @@ function wrapConnection(conn) {
     };
 }
 
+const TRANSIENT_DB_ERRORS = new Set([
+    'ECONNRESET',
+    'PROTOCOL_CONNECTION_LOST',
+    'EPIPE',
+    'ETIMEDOUT',
+]);
+
+function isReadOnlyQuery(sql) {
+    if (typeof sql !== 'string') return false;
+    const stripped = sql.replace(/^\s*(?:\/\*[\s\S]*?\*\/\s*|--[^\n]*\n\s*)*/, '').trimStart();
+    return /^(SELECT|WITH|SHOW)\b/i.test(stripped);
+}
+
 const pool = new EventEmitter();
 
 pool.query = async (sql, params = []) => {
     const translated = translateSql(sql, params);
-    const [rowsOrHeader] = await mysqlPool.query(translated.sql, translated.params);
-    return formatResult(rowsOrHeader);
+    const maxAttempts = isReadOnlyQuery(translated.sql) ? 2 : 1;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+            const [rowsOrHeader] = await mysqlPool.query(translated.sql, translated.params);
+            return formatResult(rowsOrHeader);
+        } catch (err) {
+            const isTransient = err && TRANSIENT_DB_ERRORS.has(err.code);
+            if (attempt < maxAttempts && isTransient) {
+                console.warn(`[DB] Transient ${err.code} on read query, retrying with fresh connection...`);
+                continue;
+            }
+            throw err;
+        }
+    }
 };
 
 pool.connect = (callback) => {
