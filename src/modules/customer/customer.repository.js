@@ -306,14 +306,10 @@ async function getCustomers({
             c.gstin AS "gstin",
             c.currency_code AS "currencyCode",
 
-            CONCAT(
+            CONCAT_WS(
+                ' ',
                 c.primary_contact_first_name,
-                CASE
-                    WHEN c.primary_contact_last_name IS NOT NULL
-                    AND c.primary_contact_last_name <> ''
-                    THEN ' ' || c.primary_contact_last_name
-                    ELSE ''
-                END
+                NULLIF(c.primary_contact_last_name, '')
             ) AS "primaryContact",
 
             c.email AS "email",

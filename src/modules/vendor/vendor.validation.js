@@ -4,14 +4,6 @@ const { body, query, param } = require('express-validator');
 // =====================================================
 // CREATE VENDOR VALIDATION
 // =====================================================
-//
-// The frontend CreateVendorPage sends camelCase fields.
-// These validators therefore validate the API payload used
-// by the frontend rather than the PostgreSQL column names.
-//
-// The service layer maps these fields to the database's
-// snake_case columns.
-// =====================================================
 
 const createVendorValidator = [
 
@@ -55,11 +47,11 @@ const createVendorValidator = [
         .isLength({ max: 200 })
         .withMessage('Company name cannot exceed 200 characters'),
 
-    body('vendorLanguage')
+    body('website')
         .optional({ nullable: true })
         .isString()
-        .isLength({ max: 50 })
-        .withMessage('Vendor language cannot exceed 50 characters'),
+        .isLength({ max: 255 })
+        .withMessage('Website cannot exceed 255 characters'),
 
     body('emailAddress')
         .trim()
@@ -95,10 +87,9 @@ const createVendorValidator = [
         .isLength({ max: 20 })
         .withMessage('GSTIN cannot exceed 20 characters'),
 
+    // MSME is optional on the form (stored as empty text when left blank)
     body('msme')
-        .trim()
-        .notEmpty()
-        .withMessage('MSME value is required')
+        .optional({ nullable: true })
         .isLength({ max: 100 })
         .withMessage('MSME cannot exceed 100 characters'),
 

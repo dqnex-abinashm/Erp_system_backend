@@ -20,9 +20,8 @@ function normalizeBill(data) {
     const items = Array.isArray(data.items) ? data.items : [];
 
     return {
-        // Fallback only used if the frontend/controller doesn't send a number
-        billNumber:
-            pick(data, 'billNumber', 'bill_number') || `BILL-${Date.now()}`,
+        // The final number is generated in createBill() when missing or already used
+        billNumber: pick(data, 'billNumber', 'bill_number') || null,
         purchaseOrderId: pick(data, 'purchaseOrderId', 'purchase_order_id'),
         vendorId: pick(data, 'vendorId', 'vendor_id'),
         vendorCode: pick(data, 'vendorCode', 'vendor_code'),
@@ -43,6 +42,15 @@ function normalizeBill(data) {
         createdBy: pick(data, 'createdBy', 'created_by'),
         items: items.map(normalizeItem)
     };
+}
+
+const BILL_NO_RE = /^BILL-\d{6}$/;
+
+const isDuplicateError = (e) =>
+    Boolean(e) && (e.code === 'ER_DUP_ENTRY' || e.errno === 1062 || /duplicate/i.test(e.message || ''));
+
+async function getNextBillNumber() {
+    return await repository.getNextBillNumber();
 }
 
 async function getAllBills() {
@@ -81,29 +89,48 @@ async function createBill(rawData) {
                 billData.shippingAddress || po.shipping_address
             );
         }
-        await client.query('BEGIN');
+        // Up to 5 attempts: if two bills are created at the same moment and
+        // the number is already taken, the next free number is used.
+        for (let attempt = 0; attempt < 5; attempt++) {
+            try {
+                await client.query('BEGIN');
 
-        const bill = await repository.createBill(billData, client);
+                // Use the number shown on the form on the first try (if valid);
+                // otherwise generate the next free number.
+                if (!(attempt === 0 && BILL_NO_RE.test(String(billData.billNumber || '')))) {
+                    billData.billNumber = await repository.getNextBillNumber(client);
+                }
 
-        const items = [];
-        for (const item of billData.items) {
-            const createdItem = await repository.createBillItem(
-                {
-                    ...item,
-                    billId: bill.bill_id,
-                    createdBy: billData.createdBy
-                },
-                client
-            );
-            items.push(createdItem);
+                const bill = await repository.createBill(billData, client);
+
+                const items = [];
+                for (const item of billData.items) {
+                    const createdItem = await repository.createBillItem(
+                        {
+                            ...item,
+                            billId: bill.bill_id,
+                            createdBy: billData.createdBy
+                        },
+                        client
+                    );
+                    items.push(createdItem);
+                }
+
+                await client.query('COMMIT');
+
+                return { ...bill, items };
+
+            } catch (innerError) {
+                await client.query('ROLLBACK');
+
+                if (isDuplicateError(innerError) && attempt < 4) {
+                    continue;
+                }
+                throw innerError;
+            }
         }
 
-        await client.query('COMMIT');
-
-        return { ...bill, items };
-
     } catch (error) {
-        await client.query('ROLLBACK');
         console.error('Create Bill Service Error:', error);
         throw error;
 
@@ -113,6 +140,7 @@ async function createBill(rawData) {
 }
 
 module.exports = {
+    getNextBillNumber,
     getAllBills,
     getBillById,
     createBill

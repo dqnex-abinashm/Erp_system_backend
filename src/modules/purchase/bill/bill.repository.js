@@ -103,6 +103,29 @@ const createBillItem = async (itemData, client) => {
 
 
 /*
+ * Next bill number: highest BILL-NNNNNN in the table + 1.
+ * Only numbers in the standard BILL-000000 format are counted.
+ */
+const getNextBillNumber = async (client = pool) => {
+
+  const result = await client.query(
+    `
+      SELECT COALESCE(
+        MAX(CAST(SUBSTRING(bill_number, 6) AS UNSIGNED)),
+        0
+      ) AS max_no
+      FROM bill
+      WHERE bill_number REGEXP '^BILL-[0-9]{6}\$'
+    `
+  );
+
+  const next = Number(result.rows[0].max_no || 0) + 1;
+
+  return `BILL-${String(next).padStart(6, "0")}`;
+};
+
+
+/*
  * Get all bills.
  */
 const getAllBills = async () => {
@@ -264,6 +287,7 @@ const deleteBill = async (billId) => {
 module.exports = {
   getVendorById,
   getPurchaseOrderById,
+  getNextBillNumber,
   createBill,
   createBillItem,
   getAllBills,

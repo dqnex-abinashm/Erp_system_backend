@@ -26,7 +26,7 @@ router.get(
   controller.getAllBills
 );
 
-
+router.get('/next-number', controller.getNextBillNumber);
 /*
  * Get Bill by ID
  */

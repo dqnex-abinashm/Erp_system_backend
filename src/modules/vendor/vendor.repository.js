@@ -16,13 +16,14 @@ async function createVendor(client, data) {
             primary_last_name,
             display_name,
             company_name,
-            vendor_language,
+            vendor_website,
             email,
             primary_number,
             secondary_number,
             pan,
             gstin,
             msme,
+            ven_region_id,
             currency,
             opening_balance,
             accounts_payable,
@@ -34,7 +35,8 @@ async function createVendor(client, data) {
             $1, $2, $3, $4, $5,
             $6, $7, $8, $9, $10,
             $11, $12, $13, $14, $15,
-            $16, $17, $18, $19, $20
+            $16, $17, $18, $19, $20,
+            $21
         )
         RETURNING
             vendor_id AS "vendorId",
@@ -49,13 +51,14 @@ async function createVendor(client, data) {
         data.primaryContactLastName || null,
         data.displayName,
         data.companyName,
-        data.vendorLanguage || 'English',
+        data.website || null,
         data.emailAddress,
         data.primaryNumber,
         data.secondaryNumber || null,
         data.pan,
         data.gstin || null,
-        data.msme,
+        data.msme || '',
+        data.salesRegionId,
         data.currencyCode || 'INR',
         Number(data.openingBalance || 0),
         Number(data.accountsPayable || 0),
@@ -396,15 +399,12 @@ async function getVendors({
             v.display_name AS "displayName",
             v.company_name AS "companyName",
             v.gstin AS "gstin",
+            v.currency AS "currencyCode",
 
-            CONCAT(
+            CONCAT_WS(
+                ' ',
                 v.primary_first_name,
-                CASE
-                    WHEN v.primary_last_name IS NOT NULL
-                    AND v.primary_last_name <> ''
-                    THEN ' ' || v.primary_last_name
-                    ELSE ''
-                END
+                NULLIF(v.primary_last_name, '')
             ) AS "primaryContact",
 
             v.email AS "email",
@@ -491,7 +491,7 @@ async function getVendorById(vendorId) {
 
             v.display_name AS "displayName",
             v.company_name AS "companyName",
-            v.vendor_language AS "vendorLanguage",
+            v.vendor_website AS "website",
 
             v.email AS "email",
 
@@ -504,6 +504,7 @@ async function getVendorById(vendorId) {
             v.pan AS "pan",
             v.gstin AS "gstin",
             v.msme AS "msme",
+            v.ven_region_id AS "salesRegionId",
             v.currency AS "currencyCode",
 
             v.opening_balance
@@ -700,16 +701,6 @@ async function getVendorBanks(vendorId) {
 // =====================================================
 // GET VENDOR DOCUMENTS
 // =====================================================
-//
-// NOTE:
-// This assumes vendor_document contains the following
-// columns:
-// document_id, vendor_id, document_type,
-// document_number, document_url, created_at.
-//
-// Verify this table schema if the Documents section
-// produces a database-column error.
-// =====================================================
 
 async function getVendorDocuments(vendorId) {
 
@@ -751,26 +742,7 @@ async function getVendorDocuments(vendorId) {
 // =====================================================
 // GET VENDOR SUMMARY
 // =====================================================
-//
-// Summary values are derived only from columns that exist
-// in the supplied Purchase Order and Vendor schemas.
-//
-// lifetimeOrders
-//     = number of Purchase Orders for this Vendor
-//
-// lifetimeValue
-//     = SUM(purchase_order.estimated_total)
-//
-// outstandingBalance
-//     = vendor.accounts_payable
-//
-// activeOrders
-//     = Purchase Orders not Delivered/Closed/Cancelled
-//
-// onTimeDeliveryPercentage
-//     = percentage of completed POs delivered on or
-//       before expected_delivery_date
-// =====================================================
+
 
 async function getVendorSummary(vendorId) {
 
@@ -914,25 +886,7 @@ async function getVendorSummary(vendorId) {
 // GET VENDOR REEL SPECIFICATIONS
 // =====================================================
 //
-// IMPORTANT:
-// reel_specification does NOT contain vendor_id.
-//
-// Therefore Vendor -> Reel Specifications is resolved as:
-//
-// vendor
-//    ↓
-// purchase_order
-//    ↓
-// purchase_order_item
-//    ↓
-// reel_specification
-//
-// This prevents the previous invalid query:
-//
-// reel_specification.vendor_id
-//
-// from being used.
-// =====================================================
+
 
 async function getVendorReelSpecifications(
     vendorId,
@@ -978,7 +932,7 @@ async function getVendorReelSpecifications(
             poi.reel_id
                 AS "reelId",
 
-            rs.reel_code
+            COALESCE(rs.reel_code, ii.item_code)
                 AS "reelCode",
 
             poi.reel_spec
@@ -987,16 +941,16 @@ async function getVendorReelSpecifications(
             poi.reel_description
                 AS "reelDescription",
 
-            poi.paper_type
+            COALESCE(poi.paper_type, rs.paper_type)
                 AS "paperType",
 
-            poi.paper_gsm
+            COALESCE(poi.paper_gsm, rs.paper_gsm)
                 AS "paperGsm",
 
-            poi.reel_width
+            COALESCE(poi.reel_width, rs.reel_width)
                 AS "reelWidth",
 
-            poi.reel_bf
+            COALESCE(poi.reel_bf, rs.reel_bf)
                 AS "reelBf"
 
         FROM purchase_order po
@@ -1010,6 +964,11 @@ async function getVendorReelSpecifications(
 
             ON rs.reel_id =
                poi.reel_id
+
+        LEFT JOIN inventory_item ii
+
+            ON ii.item_name =
+               poi.reel_description
 
         ${whereConditions}
 
@@ -1030,50 +989,6 @@ async function getVendorReelSpecifications(
 
 // =====================================================
 // GET VENDOR PURCHASE ORDER HISTORY
-// =====================================================
-//
-// One row is returned per Purchase Order Item.
-//
-// Actual Purchase Order columns:
-//
-// purchase_order_id
-// purchase_order_number
-// pr_id
-// pr_number
-// vendor_id
-// po_date
-// expected_delivery_date
-// actual_delivery_date
-// delivery_status
-// item_count
-// item_total
-// estimated_total
-//
-// Actual Purchase Order Item columns:
-//
-// po_item_id
-// purchase_order_id
-// reel_id
-// reel_spec
-// reel_description
-// paper_type
-// paper_gsm
-// reel_width
-// reel_bf
-// quantity
-// unit_rate
-// total_amount
-//
-// There is NO:
-// po_number
-// material_description
-// unit
-// value
-// qc_status
-// purchase_order_item_id
-//
-// Therefore aliases are used where the frontend expects
-// those conceptual values.
 // =====================================================
 
 async function getVendorPurchaseOrderHistory({
@@ -1297,35 +1212,7 @@ async function getVendorPurchaseOrderHistory({
 // =====================================================
 // GET VENDOR COMMERCIAL TERMS
 // =====================================================
-//
-// Actual Bill schema contains:
-//
-// bill_id
-// bill_number
-// purchase_order_id
-// vendor_id
-// vendor_code
-// bill_date
-// due_date
-// delivery_status
-// grn_status
-// item_count
-// item_total
-// gst_rate
-// gst_amount
-// discount_rate
-// discount_amount
-// total_amount
-//
-// There is NO bill.status.
-//
-// There is also NO bill_item.amount.
-// The correct Bill Item column is total_amount.
-//
-// Since the current schema does not contain paid amount or
-// payment status, outstanding balance is taken from
-// vendor.accounts_payable.
-// =====================================================
+
 
 async function getVendorCommercialTerms(vendorId) {
 
@@ -1392,7 +1279,37 @@ async function getVendorCommercialTerms(vendorId) {
         result.rows[0];
 
 
+   
+    const activityResult =
+        await pool.query(
+            `
+            SELECT
+                b.bill_id AS "billId",
+                b.bill_number AS "billNumber",
+                b.total_amount AS "amount",
+                b.bill_date AS "billDate",
+                b.due_date AS "dueDate",
+                CASE
+                    WHEN b.due_date < CURRENT_DATE
+                    THEN 'Overdue'
+                    ELSE 'Pending'
+                END AS "status"
+            FROM bill b
+            WHERE b.vendor_id = $1
+            ORDER BY b.bill_date DESC, b.bill_id DESC
+            LIMIT 10
+            `,
+            [vendorId]
+        );
+
+
     return {
+
+        paymentActivity:
+            activityResult.rows.map((bill) => ({
+                ...bill,
+                amount: Number(bill.amount || 0)
+            })),
 
         currencyCode:
             row.currencyCode,
@@ -1445,18 +1362,19 @@ async function updateVendor(client, vendorId, data) {
             primary_last_name = $4,
             display_name = $5,
             company_name = $6,
-            vendor_language = $7,
+            vendor_website = $7,
             email = $8,
             primary_number = $9,
             secondary_number = $10,
             pan = $11,
             gstin = $12,
             msme = $13,
-            currency = $14,
-            opening_balance = $15,
-            payment_terms = $16,
+            ven_region_id = $14,
+            currency = $15,
+            opening_balance = $16,
+            payment_terms = $17,
             updated_at = NOW()
-         WHERE vendor_id = $17`,
+         WHERE vendor_id = $18`,
         [
             data.vendorType || 'Regular',
             data.primaryContactPrefix || null,
@@ -1464,13 +1382,14 @@ async function updateVendor(client, vendorId, data) {
             data.primaryContactLastName || null,
             data.displayName,
             data.companyName,
-            data.vendorLanguage || 'English',
+            data.website || null,
             data.emailAddress,
             data.primaryNumber,
             data.secondaryNumber || null,
             data.pan,
             data.gstin || null,
-            data.msme,
+            data.msme || '',
+            data.salesRegionId,
             data.currencyCode || 'INR',
             Number(data.openingBalance || 0),
             data.paymentTermsId || 'Net 30',
