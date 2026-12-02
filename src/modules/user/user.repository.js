@@ -213,12 +213,16 @@ async function createUser(data, roleIds = []) {
     try {
         await client.query('BEGIN');
 
+        const expiryExpr = data.passwordResetToken
+            ? 'DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 24 HOUR)'
+            : 'NULL';
+
         const insertRes = await client.query(
             `INSERT INTO users (
                 employee_id, first_name, last_name, username, email, mobile,
                 gender, designation, department_id, plant_id, default_shift_id,
-                password, is_active, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                password, password_reset_token, password_reset_expiry, is_active, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${expiryExpr}, ?, ?)
             RETURNING users_id`,
             [
                 data.employeeId,
@@ -233,6 +237,7 @@ async function createUser(data, roleIds = []) {
                 data.plantId,
                 data.defaultShiftId,
                 data.passwordHash,
+                data.passwordResetToken || null,
                 data.isActive,
                 data.createdBy || null,
             ]
@@ -363,6 +368,59 @@ async function softDeleteUser(userId, actorId = null) {
     return res.rowCount > 0;
 }
 
+async function setPasswordResetToken(userId, tokenHash) {
+    const res = await pool.query(
+        `UPDATE users
+         SET password_reset_token = ?,
+             password_reset_expiry = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 24 HOUR),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE users_id = ? AND is_delete = FALSE`,
+        [tokenHash, Number(userId)]
+    );
+    return res.rowCount > 0;
+}
+
+async function findUserByResetToken(tokenHash) {
+    const res = await pool.query(
+        `SELECT
+            u.users_id,
+            u.first_name,
+            u.last_name,
+            u.username,
+            u.email,
+            u.is_active,
+            CASE
+                WHEN u.password_reset_expiry IS NOT NULL
+                 AND u.password_reset_expiry >= CURRENT_TIMESTAMP
+                THEN 1 ELSE 0
+            END AS is_token_valid
+         FROM users u
+         WHERE u.password_reset_token = ?
+           AND u.is_delete = FALSE
+         LIMIT 1`,
+        [tokenHash]
+    );
+    if (res.rows.length === 0) return null;
+    const withRoles = await attachRolesToUsers(res.rows);
+    return withRoles[0] || null;
+}
+
+async function completePasswordSetup(userId, passwordHash) {
+    const res = await pool.query(
+        `UPDATE users
+         SET password = ?,
+             password_reset_token = NULL,
+             password_reset_expiry = NULL,
+             login_attempt_count = 0,
+             locked_until = NULL,
+             is_active = TRUE,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE users_id = ? AND is_delete = FALSE`,
+        [passwordHash, Number(userId)]
+    );
+    return res.rowCount > 0;
+}
+
 module.exports = {
     getMasterMetadata,
     getRolesWithUserCount,
@@ -374,4 +432,7 @@ module.exports = {
     updateUser,
     updateUserStatus,
     softDeleteUser,
+    setPasswordResetToken,
+    findUserByResetToken,
+    completePasswordSetup,
 };

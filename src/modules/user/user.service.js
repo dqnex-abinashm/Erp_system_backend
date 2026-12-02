@@ -1,5 +1,39 @@
+const crypto = require('crypto');
 const userRepository = require('./user.repository');
 const { hashPassword } = require('./user.password');
+const mailService = require('../auth/mail.service');
+
+function generateSetupTokenPair() {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    return { rawToken, tokenHash };
+}
+
+async function sendWelcomeEmailForUser(formattedUser, rawToken, frontendBaseUrl) {
+    const base = String(frontendBaseUrl || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+    const setupLink = `${base}/setup-password?token=${rawToken}`;
+
+    console.log(`\n======================================================`);
+    console.log(`[USER SETUP] Welcome link generated for: ${formattedUser.email}`);
+    console.log(`>>> SETUP LINK: ${setupLink} <<< (Valid for 24 hours)`);
+    console.log(`======================================================\n`);
+
+    let welcomeEmailSent = false;
+    try {
+        const mailResult = await mailService.sendWelcomeSetupEmail({
+            email: formattedUser.email,
+            name: formattedUser.name,
+            username: formattedUser.username,
+            roles: formattedUser.roles,
+            setupLink,
+        });
+        welcomeEmailSent = Boolean(mailResult?.sent);
+    } catch (mailErr) {
+        console.error('[USER SETUP] Failed to send welcome email:', mailErr.message);
+    }
+
+    return { welcomeEmailSent, setupLink };
+}
 
 function createHttpError(statusCode, message) {
     const err = new Error(message);
@@ -195,7 +229,7 @@ async function getUserById(userId) {
     return formatUserRow(row);
 }
 
-async function createUser(payload, actorId = null) {
+async function createUser(payload, actorId = null, options = {}) {
     const firstName = emptyToNull(payload.firstName);
     const lastName = emptyToNull(payload.lastName);
     const email = emptyToNull(payload.email)?.toLowerCase();
@@ -210,8 +244,9 @@ async function createUser(payload, actorId = null) {
     }
 
     const username = await generateUniqueUsername(firstName, lastName, email, emptyToNull(payload.username));
-    const rawPassword = emptyToNull(payload.password) || 'Welcome@123';
+    const rawPassword = emptyToNull(payload.password) || crypto.randomBytes(24).toString('hex');
     const passwordHash = hashPassword(rawPassword);
+    const { rawToken, tokenHash } = generateSetupTokenPair();
 
     const isActive =
         typeof payload.isActive === 'boolean'
@@ -220,8 +255,9 @@ async function createUser(payload, actorId = null) {
               ? payload.status === 'Active'
               : true;
 
+    let created;
     try {
-        const created = await userRepository.createUser(
+        created = await userRepository.createUser(
             {
                 employeeId: emptyToNull(payload.employeeId),
                 firstName,
@@ -235,15 +271,28 @@ async function createUser(payload, actorId = null) {
                 plantId,
                 defaultShiftId,
                 passwordHash,
+                passwordResetToken: tokenHash,
                 isActive,
                 createdBy: actorId,
             },
             roleIds
         );
-        return formatUserRow(created);
     } catch (err) {
         handlePgUniqueError(err);
     }
+
+    const formatted = formatUserRow(created);
+    const { welcomeEmailSent, setupLink } = await sendWelcomeEmailForUser(
+        formatted,
+        rawToken,
+        options.frontendBaseUrl
+    );
+
+    return {
+        ...formatted,
+        welcomeEmailSent,
+        ...(process.env.NODE_ENV !== 'production' ? { setupLink } : {}),
+    };
 }
 
 async function updateUser(userId, payload, actorId = null) {
@@ -327,6 +376,27 @@ async function deleteUser(userId, actorId = null) {
     return true;
 }
 
+async function resendSetupLink(userId, options = {}) {
+    const row = await userRepository.findUserById(userId);
+    if (!row) throw createHttpError(404, 'User not found');
+
+    const { rawToken, tokenHash } = generateSetupTokenPair();
+    await userRepository.setPasswordResetToken(userId, tokenHash);
+
+    const formatted = formatUserRow(row);
+    const { welcomeEmailSent, setupLink } = await sendWelcomeEmailForUser(
+        formatted,
+        rawToken,
+        options.frontendBaseUrl
+    );
+
+    return {
+        email: formatted.email,
+        welcomeEmailSent,
+        ...(process.env.NODE_ENV !== 'production' ? { setupLink } : {}),
+    };
+}
+
 module.exports = {
     getMetaData,
     getRoles,
@@ -336,5 +406,6 @@ module.exports = {
     updateUser,
     updateUserStatus,
     deleteUser,
+    resendSetupLink,
     formatUserRow,
 };

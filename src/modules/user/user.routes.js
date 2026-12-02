@@ -7,6 +7,7 @@ router.get('/roles', userController.getRoles);
 router.get('/', userController.listUsers);
 router.get('/:id', userController.getUserById);
 router.post('/', userController.createUser);
+router.post('/:id/resend-setup-link', userController.resendSetupLink);
 router.put('/:id', userController.updateUser);
 router.patch('/:id/status', userController.updateUserStatus);
 router.delete('/:id', userController.deleteUser);

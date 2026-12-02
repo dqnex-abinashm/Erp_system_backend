@@ -1,30 +1,5 @@
 const pool = require('../../config/database');
-
-let nodemailer = null;
-try {
-    nodemailer = require('nodemailer');
-} catch (e) {
-    // nodemailer optional require fallback if npm install hasn't been run yet
-}
-
-function getTransporter() {
-    if (!nodemailer) {
-        return null;
-    }
-    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
-        const isSecure = Number(process.env.SMTP_PORT) === 465 || process.env.SMTP_SECURE === 'true';
-        return nodemailer.createTransport({
-            host: process.env.SMTP_HOST,
-            port: Number(process.env.SMTP_PORT) || 465,
-            secure: isSecure,
-            auth: {
-                user: process.env.SMTP_USER,
-                pass: process.env.SMTP_PASS,
-            },
-        });
-    }
-    return null;
-}
+const { getTransporter, sendMail } = require('./mail.service');
 
 /**
  * Generate a 6-digit OTP, persist in otp_master (and users.last_otp), and send via email.
@@ -89,10 +64,7 @@ async function generateOtp(email, options = {}) {
 
     if (transporter) {
         try {
-            const rawFrom = process.env.MAIL_FROM || process.env.SMTP_FROM || process.env.SMTP_USER;
-            const formattedFrom = rawFrom && rawFrom.includes('<') ? rawFrom : `"ORRNEX ERP Security" <${rawFrom}>`;
-            await transporter.sendMail({
-                from: formattedFrom,
+            await sendMail({
                 to: targetEmail,
                 subject: `Your ORRNEX ERP Login Verification Code: ${otp}`,
                 html: `
@@ -112,8 +84,6 @@ async function generateOtp(email, options = {}) {
         } catch (mailErr) {
             console.error(`[AUTH OTP SERVICE] Failed to send email via SMTP:`, mailErr.message);
         }
-    } else if (!nodemailer) {
-        console.log(`[AUTH OTP SERVICE] Note: 'nodemailer' not installed. Run 'npm install' in backend to enable real email sending.`);
     } else {
         console.log(`[AUTH OTP SERVICE] SMTP not configured. OTP logged to console.`);
     }

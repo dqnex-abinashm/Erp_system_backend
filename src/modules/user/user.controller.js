@@ -64,12 +64,30 @@ async function getUserById(req, res, next) {
     }
 }
 
+function getFrontendBaseUrl(req) {
+    if (process.env.FRONTEND_URL) return process.env.FRONTEND_URL.replace(/\/+$/, '');
+    const origin = req.headers.origin;
+    if (origin) return String(origin).replace(/\/+$/, '');
+    if (req.headers.referer) {
+        try {
+            return new URL(req.headers.referer).origin;
+        } catch {
+            // ignore invalid referer
+        }
+    }
+    return 'http://localhost:5173';
+}
+
 async function createUser(req, res, next) {
     try {
-        const user = await userService.createUser(req.body, req.user?.usersId || null);
+        const user = await userService.createUser(req.body, req.user?.usersId || null, {
+            frontendBaseUrl: getFrontendBaseUrl(req),
+        });
         return res.status(201).json({
             success: true,
-            message: 'User created successfully',
+            message: user.welcomeEmailSent
+                ? 'User created and password setup email sent'
+                : 'User created successfully',
             data: user,
         });
     } catch (err) {
@@ -115,6 +133,23 @@ async function deleteUser(req, res, next) {
     }
 }
 
+async function resendSetupLink(req, res, next) {
+    try {
+        const result = await userService.resendSetupLink(req.params.id, {
+            frontendBaseUrl: getFrontendBaseUrl(req),
+        });
+        return res.status(200).json({
+            success: true,
+            message: result.welcomeEmailSent
+                ? `Password setup link sent to ${result.email}`
+                : 'Password setup link generated (SMTP unavailable)',
+            data: result,
+        });
+    } catch (err) {
+        return sendError(res, next, err);
+    }
+}
+
 module.exports = {
     getMeta,
     getRoles,
@@ -124,4 +159,5 @@ module.exports = {
     updateUser,
     updateUserStatus,
     deleteUser,
+    resendSetupLink,
 };

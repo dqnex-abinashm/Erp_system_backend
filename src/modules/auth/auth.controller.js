@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const pool = require('../../config/database');
 const otpService = require('./otp.service');
 const userRepository = require('../user/user.repository');
-const { verifyPassword } = require('../user/user.password');
+const { verifyPassword, hashPassword } = require('../user/user.password');
 
 const DEFAULT_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || process.env.SMTP_USER || 'info@dqnex.com').trim().toLowerCase();
 
@@ -354,10 +354,104 @@ async function getMe(req, res, next) {
     }
 }
 
+/**
+ * Verify password setup token from welcome email
+ */
+async function verifySetupToken(req, res, next) {
+    try {
+        const rawToken = String(req.query.token || '').trim();
+        if (!rawToken) {
+            return res.status(400).json({
+                success: false,
+                message: 'Setup token is required',
+            });
+        }
+
+        const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+        const user = await userRepository.findUserByResetToken(tokenHash);
+
+        if (!user || Number(user.is_token_valid) !== 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'This password setup link is invalid or has expired.',
+            });
+        }
+
+        const rolesList = Array.isArray(user.roles) ? user.roles.map((r) => r.role_name) : [];
+        return res.status(200).json({
+            success: true,
+            data: {
+                email: user.email,
+                username: user.username,
+                name: `${user.first_name} ${user.last_name}`.trim(),
+                roles: rolesList,
+            },
+        });
+    } catch (error) {
+        next(error);
+    }
+}
+
+/**
+ * Set user password using one-time setup token
+ */
+async function setupPassword(req, res, next) {
+    try {
+        const { token, password, confirmPassword } = req.body || {};
+        const rawToken = String(token || '').trim();
+
+        if (!rawToken) {
+            return res.status(400).json({
+                success: false,
+                message: 'Setup token is required',
+            });
+        }
+
+        if (!password || String(password).length < 6) {
+            return res.status(400).json({
+                success: false,
+                message: 'Password must be at least 6 characters long',
+            });
+        }
+
+        if (confirmPassword !== undefined && password !== confirmPassword) {
+            return res.status(400).json({
+                success: false,
+                message: 'Passwords do not match',
+            });
+        }
+
+        const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+        const user = await userRepository.findUserByResetToken(tokenHash);
+
+        if (!user || Number(user.is_token_valid) !== 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'This password setup link is invalid or has expired.',
+            });
+        }
+
+        const passwordHash = hashPassword(password);
+        await userRepository.completePasswordSetup(user.users_id, passwordHash);
+
+        return res.status(200).json({
+            success: true,
+            message: 'Password set successfully. You can now log in to your account.',
+            data: {
+                email: user.email,
+            },
+        });
+    } catch (error) {
+        next(error);
+    }
+}
+
 module.exports = {
     login,
     verifyOtp,
     resendOtp,
     logout,
     getMe,
+    verifySetupToken,
+    setupPassword,
 };
