@@ -43,9 +43,33 @@ async function sendMail({ to, subject, html }) {
     return { sent: true };
 }
 
-async function sendWelcomeSetupEmail({ email, name, username, roles = [], setupLink }) {
+function escapeHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+async function sendWelcomeSetupEmail({ email, name, username, password = null, roles = [], loginUrl, setupLink }) {
     const roleLabel = Array.isArray(roles) && roles.length > 0 ? roles.join(', ') : 'ERP User';
-    const displayName = name || username || email;
+    const displayName = escapeHtml(name || username || email);
+    const hasPassword = Boolean(password);
+    const primaryUrl = hasPassword ? (loginUrl || setupLink) : setupLink;
+    const primaryLabel = hasPassword ? 'Login to ORRNEX ERP' : 'Set Password &amp; Open Account';
+    const introText = hasPassword
+        ? 'Your ORRNEX ERP account has been created. Use the login credentials below to sign in to your account.'
+        : 'Your ORRNEX ERP account is ready. Click the button below to set your new password and access your account.';
+
+    const passwordRow = hasPassword
+        ? `<div style="margin-top: 6px;"><strong>Password:</strong> <span style="font-family: monospace; background: #e2e8f0; color: #0f172a; padding: 2px 8px; border-radius: 4px; font-weight: bold;">${escapeHtml(password)}</span></div>`
+        : '';
+
+    const footerNote = hasPassword
+        ? 'For security, you will also receive a 6-digit OTP on your email each time you sign in.'
+        : 'This password setup link will expire in 24 hours. If you did not expect this email, please contact your administrator.';
+
     const html = `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 28px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
             <h2 style="color: #0f172a; margin: 0 0 10px 0;">Welcome to ORRNEX ERP</h2>
@@ -53,31 +77,32 @@ async function sendWelcomeSetupEmail({ email, name, username, roles = [], setupL
                 Hi <strong>${displayName}</strong>,
             </p>
             <p style="color: #475569; font-size: 14px; line-height: 1.6;">
-                Your ORRNEX ERP account has been created. Please click the button below to set your password and activate your access.
+                ${introText}
             </p>
             <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; margin: 18px 0; font-size: 13px; color: #334155;">
-                <div><strong>Login Email:</strong> ${email}</div>
-                <div style="margin-top: 4px;"><strong>Username:</strong> ${username}</div>
-                <div style="margin-top: 4px;"><strong>Assigned Role:</strong> ${roleLabel}</div>
+                <div><strong>Login Email:</strong> ${escapeHtml(email)}</div>
+                <div style="margin-top: 6px;"><strong>Username:</strong> ${escapeHtml(username)}</div>
+                ${passwordRow}
+                <div style="margin-top: 6px;"><strong>Assigned Role:</strong> ${escapeHtml(roleLabel)}</div>
             </div>
             <div style="text-align: center; margin: 26px 0;">
-                <a href="${setupLink}" style="display: inline-block; padding: 12px 26px; background: linear-gradient(135deg, #ff7a59, #d54a88, #402de8); color: #ffffff; text-decoration: none; font-weight: bold; font-size: 14px; border-radius: 9999px;">
-                    Set Password &amp; Open Account
+                <a href="${primaryUrl}" style="display: inline-block; padding: 12px 26px; background: linear-gradient(135deg, #c8004b, #a31073, #7c1d96); color: #ffffff; text-decoration: none; font-weight: bold; font-size: 14px; border-radius: 9999px;">
+                    ${primaryLabel}
                 </a>
             </div>
             <p style="color: #64748b; font-size: 12px; line-height: 1.5; word-break: break-all;">
                 If the button does not work, copy and paste this link into your browser:<br />
-                <a href="${setupLink}" style="color: #402de8;">${setupLink}</a>
+                <a href="${primaryUrl}" style="color: #7c1d96;">${primaryUrl}</a>
             </p>
             <p style="color: #94a3b8; font-size: 12px; margin-top: 20px;">
-                This setup link will expire in 24 hours. If you did not expect this account, please contact your administrator.
+                ${footerNote}
             </p>
         </div>
     `;
 
     return sendMail({
         to: email,
-        subject: 'Welcome to ORRNEX ERP — Set Your Password',
+        subject: hasPassword ? 'Welcome to ORRNEX ERP — Your Login Credentials' : 'Welcome to ORRNEX ERP — Set Your Password',
         html,
     });
 }

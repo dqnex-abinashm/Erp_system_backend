@@ -9,6 +9,33 @@ function generateSetupTokenPair() {
     return { rawToken, tokenHash };
 }
 
+async function sendWelcomeCredentialsEmail(formattedUser, plainPassword, frontendBaseUrl) {
+    const base = String(frontendBaseUrl || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+    const loginUrl = `${base}/login`;
+
+    console.log(`\n======================================================`);
+    console.log(`[USER CREATED] Account credentials for: ${formattedUser.email}`);
+    console.log(`>>> LOGIN URL: ${loginUrl} <<<`);
+    console.log(`======================================================\n`);
+
+    let welcomeEmailSent = false;
+    try {
+        const mailResult = await mailService.sendWelcomeSetupEmail({
+            email: formattedUser.email,
+            name: formattedUser.name,
+            username: formattedUser.username,
+            password: plainPassword,
+            roles: formattedUser.roles,
+            loginUrl,
+        });
+        welcomeEmailSent = Boolean(mailResult?.sent);
+    } catch (mailErr) {
+        console.error('[USER CREATED] Failed to send welcome credentials email:', mailErr.message);
+    }
+
+    return { welcomeEmailSent, loginUrl };
+}
+
 async function sendWelcomeEmailForUser(formattedUser, rawToken, frontendBaseUrl) {
     const base = String(frontendBaseUrl || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
     const setupLink = `${base}/setup-password?token=${rawToken}`;
@@ -244,9 +271,8 @@ async function createUser(payload, actorId = null, options = {}) {
     }
 
     const username = await generateUniqueUsername(firstName, lastName, email, emptyToNull(payload.username));
-    const rawPassword = emptyToNull(payload.password) || crypto.randomBytes(24).toString('hex');
+    const rawPassword = emptyToNull(payload.password) || `Orrnex@${crypto.randomInt(1000, 9999)}`;
     const passwordHash = hashPassword(rawPassword);
-    const { rawToken, tokenHash } = generateSetupTokenPair();
 
     const isActive =
         typeof payload.isActive === 'boolean'
@@ -271,7 +297,7 @@ async function createUser(payload, actorId = null, options = {}) {
                 plantId,
                 defaultShiftId,
                 passwordHash,
-                passwordResetToken: tokenHash,
+                passwordResetToken: null,
                 isActive,
                 createdBy: actorId,
             },
@@ -282,16 +308,15 @@ async function createUser(payload, actorId = null, options = {}) {
     }
 
     const formatted = formatUserRow(created);
-    const { welcomeEmailSent, setupLink } = await sendWelcomeEmailForUser(
+    const { welcomeEmailSent } = await sendWelcomeCredentialsEmail(
         formatted,
-        rawToken,
+        rawPassword,
         options.frontendBaseUrl
     );
 
     return {
         ...formatted,
         welcomeEmailSent,
-        ...(process.env.NODE_ENV !== 'production' ? { setupLink } : {}),
     };
 }
 

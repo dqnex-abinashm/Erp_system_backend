@@ -86,7 +86,7 @@ async function createUser(req, res, next) {
         return res.status(201).json({
             success: true,
             message: user.welcomeEmailSent
-                ? 'User created and password setup email sent'
+                ? 'User created and login credentials sent to email'
                 : 'User created successfully',
             data: user,
         });
