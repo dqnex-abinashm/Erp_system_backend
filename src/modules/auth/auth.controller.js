@@ -43,8 +43,42 @@ function formatAuthUser(user, loginEmail) {
     };
 }
 
+async function createLoginSession(user, normalizedEmail, req) {
+    const token = 'erp-token-' + crypto.randomBytes(32).toString('hex');
+    const refreshToken = 'erp-refresh-' + crypto.randomBytes(32).toString('hex');
+    const { ipAddress, userAgent } = getClientMeta(req);
+
+    await pool.query(
+        `UPDATE public.users
+         SET last_login = CURRENT_TIMESTAMP,
+             last_otp = NULL,
+             otp_expiry = NULL,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE users_id = $1`,
+        [user.users_id]
+    );
+
+    await pool.query(
+        `INSERT INTO public.login_sessions (
+            user_id, username, access_token, refresh_token,
+            login_status, login_time, last_activity, session_expiry,
+            ip_address, user_agent, is_current_session, created_by
+         ) VALUES (
+            $1, $2, $3, $4,
+            'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 24 HOUR),
+            $5, $6, TRUE, $1
+         )`,
+        [user.users_id, user.username, token, refreshToken, ipAddress, userAgent]
+    );
+
+    return {
+        token,
+        user: formatAuthUser(user, normalizedEmail),
+    };
+}
+
 /**
- * Step 1: Validate Email/Username + Password against PostgreSQL users table and send OTP
+ * Step 1: Validate Email/Username + Password against database users table and send OTP
  */
 async function login(req, res, next) {
     try {
@@ -164,42 +198,12 @@ async function verifyOtp(req, res, next) {
             });
         }
 
-        const token = 'erp-token-' + crypto.randomBytes(32).toString('hex');
-        const refreshToken = 'erp-refresh-' + crypto.randomBytes(32).toString('hex');
-        const { ipAddress, userAgent } = getClientMeta(req);
-
-        await pool.query(
-            `UPDATE public.users
-             SET last_login = CURRENT_TIMESTAMP,
-                 last_otp = NULL,
-                 otp_expiry = NULL,
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE users_id = $1`,
-            [user.users_id]
-        );
-
-        await pool.query(
-            `INSERT INTO public.login_sessions (
-                user_id, username, access_token, refresh_token,
-                login_status, login_time, last_activity, session_expiry,
-                ip_address, user_agent, is_current_session, created_by
-             ) VALUES (
-                $1, $2, $3, $4,
-                'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 24 HOUR),
-                $5, $6, TRUE, $1
-             )`,
-            [user.users_id, user.username, token, refreshToken, ipAddress, userAgent]
-        );
-
-        const formattedUser = formatAuthUser(user, normalizedEmail);
+        const sessionData = await createLoginSession(user, normalizedEmail, req);
 
         return res.status(200).json({
             success: true,
             message: 'OTP verified successfully. Login complete.',
-            data: {
-                token,
-                user: formattedUser,
-            },
+            data: sessionData,
         });
     } catch (error) {
         next(error);
